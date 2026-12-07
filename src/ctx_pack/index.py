@@ -14,6 +14,13 @@ from ctx_pack.embedder import cosine_similarity, embed_text
 from ctx_pack.models import Chunk, ScoredChunk
 
 _FTS_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
+_FTS_STOPWORDS = frozenset(
+    {
+        "the", "and", "for", "with", "that", "this", "from", "into", "one", "two",
+        "are", "was", "were", "has", "have", "not", "but", "how", "why", "what",
+        "when", "where", "which", "can", "will", "use", "using",
+    }
+)
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS chunks (
@@ -35,7 +42,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
 
 
 def _build_fts_query(query: str) -> str:
-    tokens = [t for t in _FTS_TOKEN_RE.findall(query) if len(t) >= 2]
+    tokens = [t for t in _FTS_TOKEN_RE.findall(query) if len(t) >= 2 and t.lower() not in _FTS_STOPWORDS]
     if not tokens:
         return ""
     return " OR ".join(f'"{t}"' for t in tokens[:16])
@@ -44,7 +51,7 @@ def _build_fts_query(query: str) -> str:
 class HybridIndex:
     """Zero-dependency SQLite FTS5 + dense cosine index supporting lexical, dense, and RRF search."""
 
-    def __init__(self, db_path: Path | str = ":memory:", *, dim: int = 256, rrf_k: int = 60) -> None:
+    def __init__(self, db_path: Path | str = ":memory:", *, dim: int = 512, rrf_k: int = 60) -> None:
         self._db_target = str(db_path)
         self._dim = dim
         self._rrf_k = rrf_k
@@ -141,10 +148,11 @@ class HybridIndex:
             lexical_ranks: dict[str, int] = {}
             fts_q = _build_fts_query(query)
             if fts_q:
-                rows = conn.execute(
-                    "SELECT chunk_id, bm25(chunks_fts) AS rank_score FROM chunks_fts WHERE chunks_fts MATCH ? ORDER BY rank_score LIMIT ?",
-                    (fts_q, max(20, top_k * 3)),
-                ).fetchall()
+                fts_sql = (
+                    "SELECT chunk_id, bm25(chunks_fts) AS rank_score "
+                    "FROM chunks_fts WHERE chunks_fts MATCH ? ORDER BY rank_score LIMIT ?"
+                )
+                rows = conn.execute(fts_sql, (fts_q, max(20, top_k * 3))).fetchall()
                 for rank_idx, row in enumerate(rows, start=1):
                     lexical_ranks[str(row["chunk_id"])] = rank_idx
 
@@ -157,7 +165,7 @@ class HybridIndex:
             dense_ranks = {
                 cid: rank_idx
                 for rank_idx, (cid, sim) in enumerate(dense_scored[: max(20, top_k * 3)], start=1)
-                if sim > 0.14
+                if sim > 0.22
             }
             dense_sims = dict(dense_scored)
 

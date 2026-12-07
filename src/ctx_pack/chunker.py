@@ -70,7 +70,8 @@ def chunk_directory(
     for fp in sorted(base.rglob("*")):
         if not fp.is_file() or fp.suffix.lower() not in extensions:
             continue
-        if any(part.startswith(".") or part in {"node_modules", "__pycache__", "dist", "build"} for part in fp.relative_to(base).parts):
+        ignored_dirs = {"node_modules", "__pycache__", "dist", "build"}
+        if any(part.startswith(".") or part in ignored_dirs for part in fp.relative_to(base).parts):
             continue
         rel = fp.relative_to(base).as_posix()
         text = fp.read_text(encoding="utf-8", errors="replace")
