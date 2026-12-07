@@ -19,7 +19,11 @@ def create_app(index: HybridIndex | None = None) -> FastAPI:
 
     @app.get("/health")
     def health() -> dict[str, Any]:
-        return {"status": "ok", "indexed_chunks": active_index.count_chunks()}
+        return {
+            "status": "ok",
+            "indexed_chunks": active_index.count_chunks(),
+            "embedder": active_index.embedder_name,
+        }
 
     @app.post("/pack", response_model=PackResult)
     def pack(request: PackRequest) -> PackResult:

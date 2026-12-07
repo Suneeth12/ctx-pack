@@ -20,7 +20,9 @@ jobs:
       - run: uv sync
       - name: Lint with ruff
         run: uv run ruff check src tests evals
-      - name: Run unit, API, and 40-query A/B tests
-        run: uv run pytest -v
+      - name: Type-check with mypy
+        run: uv run mypy src
+      - name: Run unit, API, CLI, and 40-query A/B tests with coverage
+        run: uv run pytest -v --cov=ctx_pack --cov-report=term-missing
       - name: Run 40-query A/B retrieval gate
         run: uv run python evals/run_ab_eval.py --json

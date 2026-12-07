@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Literal
 
-from ctx_pack.embedder import cosine_similarity, embed_text
+from ctx_pack.embedder import Embedder, HashedSubwordEmbedder, cosine_similarity
 from ctx_pack.models import Chunk, ScoredChunk
 
 _FTS_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
@@ -51,9 +51,17 @@ def _build_fts_query(query: str) -> str:
 class HybridIndex:
     """Zero-dependency SQLite FTS5 + dense cosine index supporting lexical, dense, and RRF search."""
 
-    def __init__(self, db_path: Path | str = ":memory:", *, dim: int = 512, rrf_k: int = 60) -> None:
+    def __init__(
+        self,
+        db_path: Path | str = ":memory:",
+        *,
+        dim: int = 512,
+        rrf_k: int = 60,
+        embedder: Embedder | None = None,
+    ) -> None:
         self._db_target = str(db_path)
-        self._dim = dim
+        self._embedder: Embedder = embedder or HashedSubwordEmbedder(dim=dim)
+        self._dim = self._embedder.dim
         self._rrf_k = rrf_k
         self._mem_conn: sqlite3.Connection | None = None
         if self._db_target == ":memory:":
@@ -78,6 +86,10 @@ class HybridIndex:
         finally:
             conn.close()
 
+    @property
+    def embedder_name(self) -> str:
+        return self._embedder.name
+
     def close(self) -> None:
         if self._mem_conn is not None:
             self._mem_conn.close()
@@ -88,7 +100,7 @@ class HybridIndex:
             return 0
         with self._connect() as conn:
             for ch in chunks:
-                vec = embed_text(f"{ch.path}\n{ch.text}", dim=self._dim)
+                vec = self._embedder.embed(f"{ch.path}\n{ch.text}")
                 conn.execute("DELETE FROM chunks_fts WHERE chunk_id = ?", (ch.chunk_id,))
                 conn.execute(
                     """
@@ -156,7 +168,7 @@ class HybridIndex:
                 for rank_idx, row in enumerate(rows, start=1):
                     lexical_ranks[str(row["chunk_id"])] = rank_idx
 
-            q_vec = embed_text(query, dim=self._dim)
+            q_vec = self._embedder.embed(query)
             dense_scored = [
                 (cid, cosine_similarity(q_vec, vec))
                 for cid, (_, vec) in store.items()
